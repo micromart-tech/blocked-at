@@ -1,11 +1,11 @@
-# blocked-at [![Build Status](https://travis-ci.org/naugtur/blocked-at.svg?branch=master)](https://travis-ci.org/naugtur/blocked-at) 
+# blocked-at [![Node.js CI](https://github.com/micromart-tech/blocked-at/actions/workflows/node.js.yml/badge.svg)](https://github.com/micromart-tech/blocked-at/actions/workflows/node.js.yml)
 
 Detects slow synchronous execution and reports where it started.
 
 
 ## Installation
 
-**Requires Node 8+**
+**Requires Node 8+** (tested on Node 14 through 24)
 
 ```
 $ npm install blocked-at
@@ -46,6 +46,7 @@ const { stop } = blocked(fn, options)
 |`trimFalsePositives`|*falsy*| eliminate a class of false positives (experimental) |
 |`threshold`| *20* | minimum miliseconds of blockage to report. supported for parity with [`blocked`](https://www.npmjs.com/package/blocked)|
 |`resourcesCap`| *undefined* | maximum amount of stack traces with resource details kept in memory. Resources are not saved by default. see the next section for details |
+|`stackTraceLimit`| *Infinity* | maximum number of stack frames captured per async resource. Capturing a stack is the dominant cost of this library and it grows with stack depth, so lowering this (e.g. to `10`-`30`) is the single most effective way to reduce overhead. The frame pointing at your code is near the top of the stack, so a lower limit only trims the least relevant deep frames. |
 |`debug`| *falsy* | print debug data to console |
 
 Returns: An object with `stop` method. `stop()` will disable the async hooks set up by this library and callback will no longer be called.
