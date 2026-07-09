@@ -10,7 +10,8 @@ module.exports = function start () {
 
   server.listen(0, 'localhost', function () {
     const addr = server.address()
-    http.get(`http://${addr.address}:${addr.port}/some-url`, function (res) {
+    const host = addr.family === 'IPv6' ? `[${addr.address}]` : addr.address
+    http.get(`http://${host}:${addr.port}/some-url`, function (res) {
       res.resume()
       res.once('end', server.close.bind(server))
     })

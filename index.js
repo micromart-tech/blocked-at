@@ -7,18 +7,20 @@ let resourcesCount = 0
 const asyncHooksRegExNode8 = /\((internal\/)?async_hooks\.js:/
 const asyncHooksRegExNode16 = /node:internal\/async_hooks:/
 
-function isInternalStacktrace (frames, i) {
-  return !asyncHooksRegExNode16.test(frames[i]) && !asyncHooksRegExNode8.test(frames[i])
+function isAsyncHooksFrame (frame) {
+  return asyncHooksRegExNode16.test(frame) || asyncHooksRegExNode8.test(frame)
 }
 
 function cleanStack (stack) {
-  const frames = stack.split('\n')
-  // this part is opinionated, but it's here to avoid confusing people with internals
-  let i = frames.length - 1
-  while (i && isInternalStacktrace(frames, i)) {
-    i--
-  }
-  return frames.slice(i + 1, stack.length - 1)
+  // This part is opinionated, but it's here to avoid confusing people with
+  // internals. Node >=16 emits async_hooks frames both at the top (init) and at
+  // the bottom (callbackTrampoline) of the captured stack, so we drop the
+  // leading "Error" line and filter out every async_hooks frame wherever it
+  // appears rather than relying on their position.
+  return stack
+    .split('\n')
+    .slice(1)
+    .filter((frame) => !isAsyncHooksFrame(frame))
 }
 
 module.exports = (callback, options) => {
@@ -26,16 +28,29 @@ module.exports = (callback, options) => {
   options = options || {}
   options.threshold = (options.threshold || 20)
   options.resourcesCap = (options.resourcesCap || 0)
-  Error.stackTraceLimit = Infinity
+  // How many stack frames to capture per async resource. Deeper stacks make
+  // Error.captureStackTrace disproportionately more expensive, so lowering this
+  // is the biggest lever for reducing overhead. Defaults to Infinity to keep
+  // full stacks (previous behaviour).
+  const stackTraceLimit = ('stackTraceLimit' in options) ? options.stackTraceLimit : Infinity
   const asyncHook = asyncHooks.createHook({ init, before, after, destroy })
 
   const debugLog = (title, message) => (options.debug && process._rawDebug(title, message))
 
   function init (asyncId, type, triggerAsyncId, resource) {
     const e = {}
-    Error.captureStackTrace(e)
+    // Scope the stack depth to our own capture instead of mutating the global
+    // Error.stackTraceLimit, which would slow down every error in the host app.
+    const previousLimit = Error.stackTraceLimit
+    Error.stackTraceLimit = stackTraceLimit
+    Error.captureStackTrace(e, init)
+    Error.stackTraceLimit = previousLimit
     debugLog('init', asyncId)
-    const cached = { asyncId, type, stack: e.stack }
+    // Keep the Error and only turn it into a string when a block is actually
+    // reported. V8 formats the stack lazily on first `.stack` access, so this
+    // avoids paying the (expensive) formatting cost for the overwhelming
+    // majority of async resources that never block.
+    const cached = { asyncId, type, error: e }
     if (options.resourcesCap > resourcesCount) {
       cached.resource = resource
       resourcesCount += 1
@@ -65,8 +80,9 @@ module.exports = (callback, options) => {
     const dt = (t1 - cached.t0) / 1000
     // process._rawDebug(dt > options.threshold, options.threshold, dt, cached)
     if (dt > options.threshold) {
-      debugLog('stack', cached.stack)
-      callback(dt, cleanStack(cached.stack), {
+      const stack = cached.error.stack
+      debugLog('stack', stack)
+      callback(dt, cleanStack(stack), {
         type: cached.type,
         resource: cached.resource
       })
